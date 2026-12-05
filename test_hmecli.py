@@ -238,6 +238,19 @@ class T(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("Sign in", err)
 
+    def test_firefox_profiles_ignore_siblings_default_first(self):
+        ff = os.path.join(self.d, "firefox")
+        for p in ("a", "b", "nocookies", "../firefox.junk/x"):
+            os.makedirs(os.path.join(ff, p), exist_ok=True)
+            if p != "nocookies":
+                open(os.path.join(ff, p, "cookies.sqlite"), "w").close()
+        with open(os.path.join(ff, "profiles.ini"), "w") as f:
+            f.write("[Profile0]\nName=a\nPath=a\nIsRelative=1\n"
+                    "[Profile1]\nName=b\nPath=b\nIsRelative=1\nDefault=1\n"
+                    "[Profile2]\nName=n\nPath=nocookies\nIsRelative=1\n")
+        files = h.firefox_cookie_files([ff, os.path.join(self.d, "missing")])
+        self.assertEqual([os.path.basename(os.path.dirname(x)) for x in files], ["b", "a"])
+
     def test_logout(self):
         rc, _, _ = self.run_cmd(h.cmd_logout, ["logout"])
         self.assertFalse(os.path.exists(h.session_path(self.env)))

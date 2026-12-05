@@ -165,15 +165,59 @@ class Client:
 
 # ---------------------------------------------------------------- browser cookies
 
-def read_browser_cookies(browser, domain):
-    """Cookie header string for `domain` from a browser store, or '' if none."""
-    import browser_cookie3  # imported lazily; only needed for login
-    jar = getattr(browser_cookie3, browser)(domain_name=domain)
+FIREFOX_DIRS = ("~/.mozilla/firefox", "~/snap/firefox/common/.mozilla/firefox",
+                "~/.var/app/org.mozilla.firefox/.mozilla/firefox")
+
+
+def firefox_cookie_files(dirs=FIREFOX_DIRS):
+    """cookies.sqlite of every profile in each exact profiles.ini, launch default first.
+
+    browser_cookie3 globs `firefox**/profiles.ini`, which also matches stale
+    siblings such as `firefox.junk/` and can pick one of those instead.
+    """
+    import configparser
+    out = []
+    for d in dirs:
+        d = os.path.expanduser(d)
+        ini = os.path.join(d, "profiles.ini")
+        if not os.path.isfile(ini):
+            continue
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(ini, encoding="utf8")
+        first, rest = [], []
+        installs = {cp[s].get("Default") for s in cp.sections() if s.startswith("Install")}
+        for s in cp.sections():
+            p = cp[s]
+            if not s.startswith("Profile") or "Path" not in p:
+                continue
+            path = p["Path"] if p.get("IsRelative", "1") == "0" else os.path.join(d, p["Path"])
+            (first if p["Path"] in installs or p.get("Default") == "1" else rest).append(path)
+        for path in first + rest:
+            f = os.path.join(path, "cookies.sqlite")
+            if os.path.isfile(f) and f not in out:
+                out.append(f)
+    return out
+
+
+def _cookie_header(jar, domain):
     pairs = {c.name: c.value for c in jar
              if c.domain.lstrip(".").endswith(domain)}
     if not any(n in pairs for n in AUTH_COOKIES):
         return ""
     return "; ".join(f"{k}={v}" for k, v in pairs.items())
+
+
+def read_browser_cookies(browser, domain):
+    """Cookie header string for `domain` from a browser store, or '' if none."""
+    import browser_cookie3  # imported lazily; only needed for login
+    if browser == "firefox":
+        for f in firefox_cookie_files():
+            header = _cookie_header(browser_cookie3.firefox(cookie_file=f, domain_name=domain),
+                                    domain)
+            if header:
+                return header
+        return ""
+    return _cookie_header(getattr(browser_cookie3, browser)(domain_name=domain), domain)
 
 
 def capture_session(region, browsers, reader=read_browser_cookies, client_factory=Client,
